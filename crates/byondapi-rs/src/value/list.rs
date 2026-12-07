@@ -1,92 +1,61 @@
 use crate::byond_string;
 use crate::{static_global::byond, value::ByondValue, Error};
 
+/// Runs a BYOND call that fills an array we allocate (ReadList, ReadListAssoc, Block): asks for the size
+/// first, then reads into a Vec of exactly that size.
+///
+/// # Safety
+/// `fill` must be a BYOND call that takes (array, length) the way ReadList does: it writes at most `*len`
+/// items, and returns false with `*len` set to the size it needs if the array is too small.
+pub(crate) unsafe fn read_array<T>(
+    mut fill: impl FnMut(*mut T, &mut u32) -> bool,
+) -> Result<Vec<T>, Error> {
+    let mut buff: Vec<T> = Vec::new();
+    loop {
+        let mut len = buff.capacity() as u32;
+        let ptr = if len == 0 {
+            std::ptr::null_mut()
+        } else {
+            buff.as_mut_ptr()
+        };
+        if fill(ptr, &mut len) {
+            // Safety: byond wrote len items
+            unsafe { buff.set_len(len as usize) };
+            return Ok(buff);
+        }
+        if len as usize <= buff.capacity() {
+            return Err(Error::get_last_byond_error());
+        }
+        buff.reserve_exact(len as usize);
+    }
+}
+
 /// List stuff goes here. Indexes start at 1 like in DM.
 impl ByondValue {
     /// Gets all the items of the list. For an assoc list these are the keys: use [`ByondValue::get_list`] to get
     /// the associated values too
     pub fn get_list_values(&self) -> Result<Vec<ByondValue>, Error> {
-        use std::cell::RefCell;
         if !self.is_list() {
             return Err(Error::NotAList(format!("{:?}", self)));
         }
-
-        thread_local! {
-            static BUFFER: RefCell<Vec<ByondValue>> = RefCell::new(Vec::with_capacity(1));
+        // Safety: ReadList fills the array the way read_array expects, and ByondValue is repr(transparent)
+        unsafe {
+            read_array(|ptr: *mut ByondValue, len| byond().Byond_ReadList(&self.0, ptr.cast(), len))
         }
-
-        BUFFER.with_borrow_mut(|buff| -> Result<Vec<ByondValue>, Error> {
-            let mut len = buff.capacity() as u32;
-
-            // Safety: buffer capacity is passed to byond, which makes sure it writes in-bound
-            let initial_res =
-                unsafe { byond().Byond_ReadList(&self.0, buff.as_mut_ptr().cast(), &mut len) };
-            match (initial_res, len) {
-                (false, 1..) => {
-                    buff.reserve_exact(len as usize);
-                    // Safety: buffer capacity is passed to byond, which makes sure it writes in-bound
-                    unsafe {
-                        map_byond_error!(byond().Byond_ReadList(
-                            &self.0,
-                            buff.as_mut_ptr().cast(),
-                            &mut len
-                        ))?
-                    };
-                    // Safety: buffer should be written to at this point
-                    unsafe { buff.set_len(len as usize) };
-                    Ok(std::mem::take(buff))
-                }
-                (true, _) => {
-                    // Safety: buffer should be written to at this point
-                    unsafe { buff.set_len(len as usize) };
-                    Ok(std::mem::take(buff))
-                }
-                (false, 0) => Err(Error::get_last_byond_error()),
-            }
-        })
     }
 
     /// Gets an array of all the list elements, this means both keys and values for assoc lists and values for regular lists
     /// Reads items as key,value pairs from an associative list, storing them sequentially as key1, value1, key2, value2, etc.
     pub fn get_list(&self) -> Result<Vec<ByondValue>, Error> {
-        use std::cell::RefCell;
         if !self.is_list() {
             return Err(Error::NotAList(format!("{:?}", self)));
         }
-
-        thread_local! {
-            static BUFFER: RefCell<Vec<ByondValue>> = RefCell::new(Vec::with_capacity(1));
+        // Safety: ReadListAssoc fills the array the way read_array expects, and ByondValue is repr(transparent)
+        unsafe {
+            read_array(|ptr: *mut ByondValue, len| {
+                byond().Byond_ReadListAssoc(&self.0, ptr.cast(), len)
+            })
         }
-
-        BUFFER.with_borrow_mut(|buff| -> Result<Vec<ByondValue>, Error> {
-            let mut len = buff.capacity() as u32;
-
-            // Safety: buffer capacity is passed to byond, which makes sure it writes in-bound
-            let initial_res =
-                unsafe { byond().Byond_ReadListAssoc(&self.0, buff.as_mut_ptr().cast(), &mut len) };
-            match (initial_res, len) {
-                (false, 1..) => {
-                    buff.reserve_exact(len as usize);
-                    // Safety: buffer capacity is passed to byond, which makes sure it writes in-bound
-                    unsafe {
-                        map_byond_error!(byond().Byond_ReadListAssoc(
-                            &self.0,
-                            buff.as_mut_ptr().cast(),
-                            &mut len
-                        ))?
-                    };
-                    // Safety: buffer should be written to at this point
-                    unsafe { buff.set_len(len as usize) };
-                    Ok(std::mem::take(buff))
-                }
-                (true, _) => {
-                    // Safety: buffer should be written to at this point
-                    unsafe { buff.set_len(len as usize) };
-                    Ok(std::mem::take(buff))
-                }
-                (false, 0) => Err(Error::get_last_byond_error()),
-            }
-        })
     }
 
     /// Replaces everything in the list with the given values

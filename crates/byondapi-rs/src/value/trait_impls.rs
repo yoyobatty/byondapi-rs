@@ -41,10 +41,12 @@ impl Debug for ByondValue {
 // Clone
 impl Clone for ByondValue {
     fn clone(&self) -> Self {
-        //incrementing does nothing on non-ref types
-        unsafe {
-            byond().ByondValue_IncRef(&self.0);
-        };
+        // The copy holds its own reference. Skipped for types BYOND doesn't refcount.
+        if self.is_refcounted() {
+            unsafe {
+                byond().ByondValue_IncRef(&self.0);
+            }
+        }
         //cbyondvalue is copy but byondvalue is not
         Self(self.0)
     }
@@ -53,9 +55,11 @@ impl Clone for ByondValue {
 // Drop
 impl Drop for ByondValue {
     fn drop(&mut self) {
-        //decrementing does nothing on non-ref types
-        unsafe {
-            byond().ByondValue_DecRef(&self.0);
+        // Gives back the reference this value holds. Skipped for types BYOND doesn't refcount.
+        if self.is_refcounted() {
+            unsafe {
+                byond().ByondValue_DecRef(&self.0);
+            }
         }
     }
 }

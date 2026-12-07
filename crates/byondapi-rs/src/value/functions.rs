@@ -32,53 +32,51 @@ impl ByondValue {
         }
     }
 
-    /// Try to get a [`CString`] from this value, equivalent to byond's ToString
-    pub fn get_cstring(&self) -> Result<CString, Error> {
-        use std::cell::RefCell;
+    /// Runs BYOND's ToString on this value and hands the text (without the trailing nul) to `with`.
+    /// Uses a buffer kept per thread, so most calls need one ToString instead of two.
+    fn with_text<R>(&self, with: impl FnOnce(&[u8]) -> R) -> Result<R, Error> {
+        use std::cell::Cell;
 
         thread_local! {
-            static BUFFER: RefCell<Vec<u8>> = RefCell::new(Vec::with_capacity(1));
+            static BUFFER: Cell<Vec<u8>> = const { Cell::new(Vec::new()) };
         }
 
-        let bytes = BUFFER.with_borrow_mut(|buff| -> Result<Vec<u8>, Error> {
+        // Taken out while in use: ToString can run a DM operator"" proc that calls back into us
+        let mut buff = BUFFER.take();
+        let result = loop {
             let mut len = buff.capacity() as u32;
+            let ptr = if len == 0 {
+                std::ptr::null_mut()
+            } else {
+                buff.as_mut_ptr()
+            };
             // Safety: buffer capacity is passed to byond, which makes sure it writes in-bound
-            let initial_res =
-                unsafe { byond().Byond_ToString(&self.0, buff.as_mut_ptr().cast(), &mut len) };
-            match (initial_res, len) {
-                (false, 1..) => {
-                    buff.reserve_exact(len as usize);
-                    // Safety: buffer capacity is passed to byond, which makes sure it writes in-bound
-                    unsafe {
-                        map_byond_error!(byond().Byond_ToString(
-                            &self.0,
-                            buff.as_mut_ptr().cast(),
-                            &mut len
-                        ))?
-                    };
-                    // Safety: buffer should be written to at this point
-                    unsafe { buff.set_len(len as usize) };
-                    Ok(std::mem::take(buff))
-                }
-                (true, _) => {
-                    // Safety: buffer should be written to at this point
-                    unsafe { buff.set_len(len as usize) };
-                    Ok(std::mem::take(buff))
-                }
-                (false, 0) => Err(Error::get_last_byond_error()),
+            if unsafe { byond().Byond_ToString(&self.0, ptr.cast(), &mut len) } {
+                // Safety: byond wrote len bytes, the last one being the nul
+                let text = unsafe { std::slice::from_raw_parts(buff.as_ptr(), len as usize) };
+                break Ok(with(text.strip_suffix(&[0]).unwrap_or(text)));
             }
-        })?;
-        CString::from_vec_with_nul(bytes).map_err(|_| Error::NonUtf8String)
+            if len as usize <= buff.capacity() {
+                break Err(Error::get_last_byond_error());
+            }
+            buff.reserve_exact(len as usize);
+        };
+        BUFFER.set(buff);
+        result
+    }
+
+    /// Try to get a [`CString`] from this value, equivalent to byond's ToString
+    pub fn get_cstring(&self) -> Result<CString, Error> {
+        self.with_text(|text| CString::new(text).map_err(|_| Error::NonUtf8String))?
     }
 
     /// Try to get a [`String`] or fail if the string returned is invalid, or an error is returned
     /// by byond
     pub fn get_string(&self) -> Result<String, Error> {
-        self.get_cstring().map(|cstring| {
-            cstring
-                .to_str()
-                .map_err(|_| Error::NonUtf8String)
+        self.with_text(|text| {
+            std::str::from_utf8(text)
                 .map(str::to_owned)
+                .map_err(|_| Error::NonUtf8String)
         })?
     }
 
@@ -99,23 +97,26 @@ impl ByondValue {
 
 /// # In-place modifiers
 impl ByondValue {
+    /// Gives back the reference this value holds, if any. The value must be overwritten right after.
+    fn release(&mut self) {
+        if self.is_refcounted() {
+            unsafe { byond().ByondValue_DecRef(&self.0) }
+        }
+    }
+
     /// Replaces whatever is currently in this value with a number
     pub fn set_number(&mut self, f: f32) {
-        unsafe {
-            byond().ByondValue_DecRef(&self.0);
-            byond().ByondValue_SetNum(&mut self.0, f);
-        }
+        self.release();
+        self.0 = ByondValue::new_num(f).0;
     }
 
     /// Replaces whatever is currently in this value with a string
     pub fn set_str<T: Into<Vec<u8>>>(&mut self, f: T) -> Result<(), Error> {
-        // Made before the DecRef: a nul byte panics here, and the value must still hold its reference then
+        // Made before the release: a nul byte panics here, and the value must still hold its reference then
         let c_string = CString::new(f).unwrap();
-        unsafe {
-            byond().ByondValue_DecRef(&self.0);
-            // SetStr adds the reference this value will hold
-            byond().ByondValue_SetStr(&mut self.0, c_string.as_ptr())
-        }
+        self.release();
+        // SetStr adds the reference this value will hold
+        unsafe { byond().ByondValue_SetStr(&mut self.0, c_string.as_ptr()) }
         if self.is_null() {
             return Err(Error::UnableToCreateString(c_string));
         }
@@ -124,8 +125,8 @@ impl ByondValue {
 
     /// Replaces whatever is currently in this value with a string that's pointed to by the stringid
     pub fn set_strid(&mut self, strid: u32) {
+        self.release();
         unsafe {
-            byond().ByondValue_DecRef(&self.0);
             byond().ByondValue_SetStrId(&mut self.0, strid);
             // SetStrId doesn't add a reference, but this value will give one back when dropped
             byond().ByondValue_IncRef(&self.0);
@@ -134,8 +135,8 @@ impl ByondValue {
 
     /// Replaces whatever is currently in this value with a ref
     pub fn set_ref(&mut self, type_: ByondValueType, ref_: u32) {
+        self.release();
         unsafe {
-            byond().ByondValue_DecRef(&self.0);
             byond().ByondValue_SetRef(&mut self.0, type_, ref_);
             // SetRef doesn't add a reference, but this value will give one back when dropped
             byond().ByondValue_IncRef(&self.0);
@@ -144,10 +145,8 @@ impl ByondValue {
 
     /// Clears whatevers in this value and sets it to null
     pub fn clear(&mut self) {
-        unsafe {
-            byond().ByondValue_DecRef(&self.0);
-            byond().ByondValue_Clear(&mut self.0);
-        }
+        self.release();
+        self.0 = ByondValue::null().0;
     }
 }
 

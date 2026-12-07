@@ -14,21 +14,27 @@ impl Default for ByondValue {
 /// # Constructors
 impl ByondValue {
     /// Creates a null ByondValue
-    pub fn null() -> Self {
-        unsafe {
-            let mut value = std::mem::MaybeUninit::uninit();
-            byond().ByondValue_Clear(value.as_mut_ptr());
-            Self(value.assume_init())
-        }
+    pub const fn null() -> Self {
+        Self(CByondValue {
+            type_: ValueType::Null as u8,
+            junk1: 0,
+            junk2: 0,
+            junk3: 0,
+            data: byondapi_sys::ByondValueData { ref_: 0 },
+        })
     }
 
     /// Creates a number ByondValue
-    pub fn new_num(f: f32) -> Self {
-        unsafe {
-            let mut value = std::mem::MaybeUninit::uninit();
-            byond().ByondValue_SetNum(value.as_mut_ptr(), f);
-            Self(value.assume_init())
-        }
+    ///
+    /// Built in Rust: a number is just its type and the float, and BYOND doesn't refcount numbers.
+    pub const fn new_num(f: f32) -> Self {
+        Self(CByondValue {
+            type_: ValueType::Number as u8,
+            junk1: 0,
+            junk2: 0,
+            junk3: 0,
+            data: byondapi_sys::ByondValueData { num: f },
+        })
     }
 
     /// Creates a reference ByondValue and increments its ref
@@ -63,17 +69,12 @@ impl ByondValue {
     /// Fails if BYOND couldn't make the string. Panics if the text has a nul byte in it.
     pub fn new_str<S: Into<Vec<u8>>>(s: S) -> Result<Self, Error> {
         let c_str = CString::new(s.into()).unwrap();
-        unsafe {
-            let mut value = std::mem::MaybeUninit::uninit();
-            byond().ByondValue_SetStr(value.as_mut_ptr(), c_str.as_ptr());
-            let value = value.assume_init();
-
-            if byond().ByondValue_IsNull(&value) {
-                return Err(Error::UnableToCreateString(c_str));
-            }
-
-            Ok(Self(value))
+        let mut value = Self::null();
+        unsafe { byond().ByondValue_SetStr(&mut value.0, c_str.as_ptr()) };
+        if value.is_null() {
+            return Err(Error::UnableToCreateString(c_str));
         }
+        Ok(value)
     }
 
     /// Creates a list ByondValue

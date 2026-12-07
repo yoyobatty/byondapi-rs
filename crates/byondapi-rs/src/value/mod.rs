@@ -20,32 +20,27 @@ pub mod pointer;
 pub mod trait_impls;
 pub mod types;
 
-/// TODO: Use a Byond_IsPtr here instead of checking the type by hand
 fn is_pointer_shim(value: &ByondValue) -> bool {
-    let type_ = value.get_type();
-    type_ == 0x3C
+    value.0.type_ == types::ValueType::Pointer as u8
 }
 
 // Typechecking
 impl ByondValue {
+    /// The value's type byte, see [`types::ValueType`]
     pub fn get_type(&self) -> ByondValueType {
-        // Safety: This operation only fails if our CByondValue is invalid, which cannot happen.
-        unsafe { byond().ByondValue_Type(&self.0) }
+        self.0.type_
     }
 
     pub fn is_null(&self) -> bool {
-        // Safety: This operation only fails if our CByondValue is invalid, which cannot happen.
-        unsafe { byond().ByondValue_IsNull(&self.0) }
+        self.0.type_ == types::ValueType::Null as u8
     }
 
     pub fn is_num(&self) -> bool {
-        // Safety: This operation only fails if our CByondValue is invalid, which cannot happen.
-        unsafe { byond().ByondValue_IsNum(&self.0) }
+        self.0.type_ == types::ValueType::Number as u8
     }
 
     pub fn is_str(&self) -> bool {
-        // Safety: This operation only fails if our CByondValue is invalid, which cannot happen.
-        unsafe { byond().ByondValue_IsStr(&self.0) }
+        self.0.type_ == types::ValueType::String as u8
     }
 
     /// True for any list type, including builtin lists like `contents` and `vars`
@@ -62,5 +57,14 @@ impl ByondValue {
     pub fn is_true(&self) -> bool {
         // Safety: This operation only fails if our CByondValue is invalid, which cannot happen.
         unsafe { byond().ByondValue_IsTrue(&self.0) }
+    }
+
+    /// Whether BYOND counts references to this kind of value.
+    /// Null, numbers and turfs aren't refcounted, so `IncRef` and `DecRef` do nothing for them.
+    pub(crate) fn is_refcounted(&self) -> bool {
+        const NULL: u8 = types::ValueType::Null as u8;
+        const NUMBER: u8 = types::ValueType::Number as u8;
+        const TURF: u8 = types::ValueType::Turf as u8;
+        !matches!(self.0.type_, NULL | NUMBER | TURF)
     }
 }

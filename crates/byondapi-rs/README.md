@@ -23,7 +23,7 @@ Since 516.1674 every reference Byondapi hands out is a normal one that has to be
 - Values that come back from byondapi calls (`read_var`, `call`, `get_list`, `new_str`...) already hold their
   reference, so there's nothing to add.
 - Returning a value from a `#[bind]` function hands its reference to BYOND, so it isn't dropped on our side.
-- Null, numbers and turfs aren't refcounted.
+- Null, numbers and turfs aren't refcounted. Building and dropping them doesn't call into BYOND at all.
 - `get_refcount()` always reads 0 for strings. Use DM's `refcount()` to check a string's references.
 
 ## Testing
