@@ -2,17 +2,13 @@
 
 This crate implements a rusty safe API for using BYONDAPI.
 
-# WARNING
+## Panics
 
-This library automatically initializes on the first function call, using OnceCell. This initialization can fail
-in one circumstance: where the symbols needed by the BYONDAPI are not found in the current executable.
+A panic inside a `#[bind]`, `#[bind_raw_args]` or `#[bind_macro]` function becomes a DM runtime with the panic's
+message. Letting it unwind into BYOND would take down DreamDaemon.
 
-The only sane way to handle this is to panic, which will inevitably unwind across the FFI barrier, which is **undefined
-behavior**.
-
-There's two ways to fix this and I've chosen the second:
-1. Make the library API substantially worse by forcing every function to take an argument to a library struct.
-2. Wait for bindgen to [stabilize the C-unwind abi](https://github.com/rust-lang/rust-bindgen/issues/2581)
+The library looks up BYOND's functions on the first call into it. If that fails (wrong BYOND version, or not loaded
+by BYOND at all) it writes `byondapi-rs-log.txt` in the working folder and panics.
 
 ## Testing
 

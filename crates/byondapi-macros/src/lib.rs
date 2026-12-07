@@ -190,14 +190,16 @@ pub fn bind(attr: TokenStream, item: TokenStream) -> TokenStream {
         #cthook_prelude
         #signature {
             let args = unsafe { ::byondapi::parse_args(__argc, __argv) };
-            match #func_name(#proc_arg_unpacker) {
-                Ok(val) => unsafe { val.into_inner() },
-                Err(e) => {
-                    let error_string = ::std::format!("{e:?}");
-                    ::std::mem::drop(e);
-                    #crash_syntax
-                }
-            }
+            // A panic must not unwind into BYOND, that kills the server. It becomes a runtime instead.
+            let result = ::std::panic::catch_unwind(::std::panic::AssertUnwindSafe(|| {
+                #func_name(#proc_arg_unpacker)
+            }));
+            let error_string = match result {
+                Ok(Ok(val)) => return unsafe { val.into_inner() },
+                Ok(Err(e)) => ::std::format!("{e:?}"),
+                Err(payload) => ::byondapi::runtime::panic_message(&*payload),
+            };
+            #crash_syntax
 
         }
         fn #func_name(#args) #func_return
@@ -288,15 +290,17 @@ pub fn bind_raw_args(attr: TokenStream, item: TokenStream) -> TokenStream {
     let result = quote! {
         #cthook_prelude
         #signature {
-            let mut args = unsafe { ::byondapi::parse_args(__argc, __argv) };
-            match #func_name(args) {
-                Ok(val) => unsafe { val.into_inner() },
-                Err(e) => {
-                    let error_string = ::std::format!("{e:?}");
-                    ::std::mem::drop(e);
-                    #crash_syntax
-                }
-            }
+            let args = unsafe { ::byondapi::parse_args(__argc, __argv) };
+            // A panic must not unwind into BYOND, that kills the server. It becomes a runtime instead.
+            let result = ::std::panic::catch_unwind(::std::panic::AssertUnwindSafe(|| {
+                #func_name(args)
+            }));
+            let error_string = match result {
+                Ok(Ok(val)) => return unsafe { val.into_inner() },
+                Ok(Err(e)) => ::std::format!("{e:?}"),
+                Err(payload) => ::byondapi::runtime::panic_message(&*payload),
+            };
+            #crash_syntax
         }
         fn #func_name(args: &mut [::byondapi::value::ByondValue]) #func_return
         #body
@@ -367,14 +371,16 @@ pub fn bind_macro(attr: TokenStream, item: TokenStream) -> TokenStream {
         #cthook_prelude
         #signature {
             let args = unsafe { ::byondapi::parse_args(__argc, __argv) };
-            match #func_name(#proc_arg_unpacker) {
-                Ok(val) => unsafe { val.into_inner() },
-                Err(e) => {
-                    let error_string = ::std::format!("{e:?}");
-                    ::std::mem::drop(e);
-                    #crash_syntax
-                }
-            }
+            // A panic must not unwind into BYOND, that kills the server. It becomes a runtime instead.
+            let result = ::std::panic::catch_unwind(::std::panic::AssertUnwindSafe(|| {
+                #func_name(#proc_arg_unpacker)
+            }));
+            let error_string = match result {
+                Ok(Ok(val)) => return unsafe { val.into_inner() },
+                Ok(Err(e)) => ::std::format!("{e:?}"),
+                Err(payload) => ::byondapi::runtime::panic_message(&*payload),
+            };
+            #crash_syntax
 
         }
         fn #func_name(#args) #func_return
