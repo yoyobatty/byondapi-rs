@@ -5,7 +5,7 @@ use crate::{static_global::byond, Error};
 
 impl ByondValue {
     /// Corresponds to [`dm::length`](https://www.byond.com/docs/ref/#/proc/length)
-    /// Try to get a length of a string in bytes, lists in number of assoc elements probably, will fail if it's neither a list or string
+    /// Try to get the length of a string in bytes or the number of items in a list, will fail if it's neither a list or string
     pub fn builtin_length(&self) -> Result<ByondValue, Error> {
         unsafe {
             let mut result = std::mem::MaybeUninit::uninit();

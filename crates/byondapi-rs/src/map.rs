@@ -2,8 +2,7 @@ use byondapi_sys::CByondXYZ;
 
 use crate::{prelude::ByondValue, static_global::byond, Error};
 
-/// This struct is a little weird because we're actually responsible for initializing and freeing it ourselves, unlike
-/// all the rest.
+/// A set of map coordinates. Plain data that we fill in ourselves, so it holds no reference and needs no cleanup.
 #[derive(Debug, Clone, Copy)]
 #[repr(transparent)]
 pub struct ByondXYZ(CByondXYZ);

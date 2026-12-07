@@ -17,7 +17,10 @@ extern "C-unwind" fn trampoline<F: FnOnce() -> ByondValue + Send>(
 /// If `block` is true then `thread_sync` will block the calling thread until the callback returns and returns the callbacks value,
 /// If `block` is false then `thread_sync` will just returns null and wont block you.
 ///
-/// I am unsure where the return value for callback goes in the `block` is false case
+/// With `block` false the caller never sees the callback's return value, so return [`ByondValue::null`] from it.
+///
+/// References made by byondapi calls inside the callback are normal ones: each `ByondValue` gives its
+/// reference back when dropped.
 pub fn thread_sync<F>(callback: F, block: bool) -> ByondValue
 where
     F: FnOnce() -> ByondValue + Send + 'static,

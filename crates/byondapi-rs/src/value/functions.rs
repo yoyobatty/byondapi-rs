@@ -8,7 +8,8 @@ use crate::{static_global::byond, Error};
 /// # Compatibility with the C++ API
 impl ByondValue {
     /// This is available for when you really really need access to the raw [`CByondValue`] but you shouldn't use this
-    /// normally.
+    /// normally. The reference this value held goes with the [`CByondValue`]: returning it from a bind hands it to
+    /// BYOND, which is what the bind macros do.
     /// # Safety
     /// I will not forget to decref this later
     /// Unless I am passing this CByondValue back to byond and dont want that to happen
@@ -21,11 +22,11 @@ impl ByondValue {
         self.is_true()
     }
 
-    /// Try to get an [`f32`] or fail if this isn't a number type
+    /// Try to get an [`f32`] or fail if this isn't a number type. NaN is a number too.
     pub fn get_number(&self) -> Result<f32, Error> {
-        let res = unsafe { byond().ByondValue_GetNum(&self.0) };
-        if !res.is_nan() {
-            Ok(res)
+        if self.is_num() {
+            // Safety: number values always hold a float
+            Ok(unsafe { self.0.data.num })
         } else {
             Err(Error::NotANum(format!("{:?}", self)))
         }
@@ -108,11 +109,13 @@ impl ByondValue {
 
     /// Replaces whatever is currently in this value with a string
     pub fn set_str<T: Into<Vec<u8>>>(&mut self, f: T) -> Result<(), Error> {
+        // Made before the DecRef: a nul byte panics here, and the value must still hold its reference then
+        let c_string = CString::new(f).unwrap();
         unsafe {
             byond().ByondValue_DecRef(&self.0);
+            // SetStr adds the reference this value will hold
+            byond().ByondValue_SetStr(&mut self.0, c_string.as_ptr())
         }
-        let c_string = CString::new(f).unwrap();
-        unsafe { byond().ByondValue_SetStr(&mut self.0, c_string.as_ptr()) }
         if self.is_null() {
             return Err(Error::UnableToCreateString(c_string));
         }
@@ -123,7 +126,9 @@ impl ByondValue {
     pub fn set_strid(&mut self, strid: u32) {
         unsafe {
             byond().ByondValue_DecRef(&self.0);
-            byond().ByondValue_SetStrId(&mut self.0, strid)
+            byond().ByondValue_SetStrId(&mut self.0, strid);
+            // SetStrId doesn't add a reference, but this value will give one back when dropped
+            byond().ByondValue_IncRef(&self.0);
         }
     }
 
@@ -131,7 +136,9 @@ impl ByondValue {
     pub fn set_ref(&mut self, type_: ByondValueType, ref_: u32) {
         unsafe {
             byond().ByondValue_DecRef(&self.0);
-            byond().ByondValue_SetRef(&mut self.0, type_, ref_)
+            byond().ByondValue_SetRef(&mut self.0, type_, ref_);
+            // SetRef doesn't add a reference, but this value will give one back when dropped
+            byond().ByondValue_IncRef(&self.0);
         }
     }
 
@@ -230,23 +237,27 @@ impl ByondValue {
 
 /// # Refcount operations
 impl ByondValue {
+    /// Adds a reference to the value. Every `ByondValue` already gives back one reference when dropped.
     /// # Safety
     ///
-    /// This increments the refcount of the value pointed to by byondvalue, I have made sure this
-    /// does not leak
+    /// Each extra reference must be given back with [`ByondValue::decrement_ref`], or the value is never freed.
     pub unsafe fn increment_ref(&mut self) {
         unsafe { byond().ByondValue_IncRef(&self.0) }
     }
 
+    /// Gives back a reference to the value.
     /// # Safety
     ///
-    /// This decrements the refcount of the value pointed to by byondvalue, I have made sure this
-    /// does not delete values when it shouldn't be
+    /// Only give back references you added with [`ByondValue::increment_ref`]. The one this value holds is
+    /// given back when it's dropped, so giving it back here too can free the value while it's still in use.
     pub unsafe fn decrement_ref(&mut self) {
         unsafe { byond().ByondValue_DecRef(&self.0) }
     }
 
     /// Gets the reference count of this value, errors if this is not a valid reference and more
+    ///
+    /// Strings always read 0 here, however many references they have (tested on 516.1689), so this can't
+    /// be used to check string references. DM's `refcount()` does count them.
     pub fn get_refcount(&self) -> Result<u32, Error> {
         let mut result = 0u32;
         unsafe { map_byond_error!(byond().Byond_Refcount(&self.0, &mut result))? };
@@ -292,80 +303,41 @@ impl ByondValue {
         self.read_var_id(id)?.get_list()
     }
 
-    /// Iterates through the assoc values of the list if this value is a list, if the value isn't a list then it returns an error.
-    /// Non assoc lists will have the second field of the tuple be null
-    /// (key, value) for proper assoc lists
+    /// Iterates through the list as (key, value) pairs, if the value isn't a list then it returns an error.
+    /// Items without an associated value (and every item of a non-assoc list) come with a null value.
+    ///
+    /// Reads the whole list up front, so changes to the list while iterating aren't seen.
     pub fn iter(&self) -> Result<impl Iterator<Item = (ByondValue, ByondValue)> + '_, Error> {
         if !self.is_list() {
             return Err(Error::NotAList(format!("{:?}", self)));
         }
-        let len: f32 = self.builtin_length()?.try_into()?;
-        Ok(ListIterator {
-            value: self,
-            len: len as u32,
-            ctr: 1,
-        })
+        let pairs: Vec<(ByondValue, ByondValue)> = match self.get_list() {
+            Ok(flat) => {
+                let mut flat = flat.into_iter();
+                std::iter::from_fn(|| Some((flat.next()?, flat.next()?))).collect()
+            }
+            // Builtin lists like vars and contents can't be read with their values in one go
+            Err(_) => self
+                .get_list_values()?
+                .into_iter()
+                .map(|key| {
+                    // A number item is not a key, looking it up would read the list by index
+                    let value = if key.is_num() {
+                        ByondValue::null()
+                    } else {
+                        self.read_list_index_internal(&key).unwrap_or_default()
+                    };
+                    (key, value)
+                })
+                .collect(),
+        };
+        Ok(pairs.into_iter())
     }
 
-    /// Iterates through key values of the list if the list is an assoc list, if not, just iterates through values
+    /// Iterates through the items of the list (the keys, for an assoc list)
+    ///
+    /// Reads the whole list up front, so changes to the list while iterating aren't seen.
     pub fn values(&self) -> Result<impl Iterator<Item = ByondValue> + '_, Error> {
-        if !self.is_list() {
-            return Err(Error::NotAList(format!("{:?}", self)));
-        }
-        let len: f32 = self.builtin_length()?.try_into()?;
-        Ok(ValueIterator {
-            value: self,
-            len: len as u32,
-            ctr: 1,
-        })
-    }
-}
-
-struct ValueIterator<'a> {
-    value: &'a ByondValue,
-    len: u32,
-    ctr: u32,
-}
-impl Iterator for ValueIterator<'_> {
-    type Item = ByondValue;
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.ctr <= self.len {
-            let value = self
-                .value
-                .read_list_index_internal(&ByondValue::from(self.ctr as f32))
-                .ok()?;
-            self.ctr += 1;
-            Some(value)
-        } else {
-            None
-        }
-    }
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        (0, Some(self.len as usize))
-    }
-}
-
-struct ListIterator<'a> {
-    value: &'a ByondValue,
-    len: u32,
-    ctr: u32,
-}
-impl Iterator for ListIterator<'_> {
-    type Item = (ByondValue, ByondValue);
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.ctr <= self.len {
-            let key = self
-                .value
-                .read_list_index_internal(&ByondValue::from(self.ctr as f32))
-                .ok()?;
-            let value = self.value.read_list_index_internal(&key).ok()?;
-            self.ctr += 1;
-            Some((key, value))
-        } else {
-            None
-        }
-    }
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        (0, Some(self.len as usize))
+        Ok(self.get_list_values()?.into_iter())
     }
 }

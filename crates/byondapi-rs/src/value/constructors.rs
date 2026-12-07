@@ -57,8 +57,10 @@ impl ByondValue {
         Self(value)
     }
 
-    /// Creates a string ByondValue and increments its ref
-    /// Fails if the string is not a valid utf8 or other byond reasons
+    /// Creates a string ByondValue, which holds one reference to the string
+    ///
+    /// `ByondValue_SetStr` already adds that reference, so this doesn't call `IncRef`.
+    /// Fails if BYOND couldn't make the string. Panics if the text has a nul byte in it.
     pub fn new_str<S: Into<Vec<u8>>>(s: S) -> Result<Self, Error> {
         let c_str = CString::new(s.into()).unwrap();
         unsafe {
@@ -84,7 +86,10 @@ impl ByondValue {
         }
     }
 
-    /// Creates a list ByondValue with capacity
+    /// Creates a list of `len` nulls, like `new /list(len)`
+    ///
+    /// This is not a capacity: the nulls are real items. To build a list from values you already have,
+    /// use [`ByondValue::new_list`] and [`ByondValue::write_list`], which is faster than writing over the nulls.
     /// Fails for byond reasons
     pub fn new_list_with_capacity(len: u32) -> Result<Self, Error> {
         unsafe {

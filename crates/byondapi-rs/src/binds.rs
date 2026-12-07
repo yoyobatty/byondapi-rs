@@ -41,13 +41,13 @@ pub fn generate_bindings(libname: &str) {
         let docs = thing.docs;
         let func_name = thing.func_name;
         let func_arguments = thing.func_arguments;
-        let func_arguments_srcless = func_arguments
-            .to_owned()
-            .replace("src, ", "")
-            .replace("src", "");
+        let func_arguments_srcless = without_src(func_arguments);
         match thing.function_type {
             FunctionType::Macro => {
-                let func_name_libname = func_name.replace("_ffi", &format!("_{libname}"));
+                let func_name_libname = format!(
+                    "{}_{libname}",
+                    func_name.strip_suffix("_ffi").unwrap_or(func_name)
+                );
                 file.write_fmt(format_args!(
                 r#"var/static/__loaded_{libname}_{func_name} = load_ext({libname_upper}, "byond:{func_name}")
 {docs}#define {func_name_libname}({func_arguments}) call_ext(__loaded_{libname}_{func_name})({func_arguments})
@@ -80,4 +80,15 @@ pub fn generate_bindings(libname: &str) {
                 .unwrap(),
         }
     }
+}
+
+/// Drops the `src` argument from a bind's argument list, for the DM proc's own signature.
+/// Only an argument named exactly `src` goes: `srcloc` or `src_turf` stay as they are.
+fn without_src(func_arguments: &str) -> String {
+    func_arguments
+        .split(',')
+        .map(str::trim)
+        .filter(|arg| !arg.is_empty() && *arg != "src")
+        .collect::<Vec<_>>()
+        .join(", ")
 }

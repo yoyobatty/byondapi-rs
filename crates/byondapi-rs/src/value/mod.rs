@@ -48,6 +48,7 @@ impl ByondValue {
         unsafe { byond().ByondValue_IsStr(&self.0) }
     }
 
+    /// True for any list type, including builtin lists like `contents` and `vars`
     pub fn is_list(&self) -> bool {
         // Safety: This operation only fails if our CByondValue is invalid, which cannot happen.
         unsafe { byond().ByondValue_IsList(&self.0) }
@@ -57,6 +58,7 @@ impl ByondValue {
         is_pointer_shim(self)
     }
 
+    /// Truthiness by BYOND's rules
     pub fn is_true(&self) -> bool {
         // Safety: This operation only fails if our CByondValue is invalid, which cannot happen.
         unsafe { byond().ByondValue_IsTrue(&self.0) }

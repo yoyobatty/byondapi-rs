@@ -1,6 +1,7 @@
 # BYONDAPI-rs - Safe rust bindings for BYONDAPI
 
-This crate implements a rusty safe API for using BYONDAPI.
+This crate implements a rusty safe API for using BYONDAPI. It needs BYOND 516.1674 or newer, the version of the
+bundled `byondapi.h`. Older versions are missing functions the library looks up, so it won't load on them.
 
 # WARNING
 
@@ -13,6 +14,17 @@ behavior**.
 There's two ways to fix this and I've chosen the second:
 1. Make the library API substantially worse by forcing every function to take an argument to a library struct.
 2. Wait for bindgen to [stabilize the C-unwind abi](https://github.com/rust-lang/rust-bindgen/issues/2581)
+
+## Reference counting
+
+Since 516.1674 every reference Byondapi hands out is a normal one that has to be given back.
+
+- Every `ByondValue` holds one reference and gives it back when dropped. `clone()` adds one for the copy.
+- Values that come back from byondapi calls (`read_var`, `call`, `get_list`, `new_str`...) already hold their
+  reference, so there's nothing to add.
+- Returning a value from a `#[bind]` function hands its reference to BYOND, so it isn't dropped on our side.
+- Null, numbers and turfs aren't refcounted.
+- `get_refcount()` always reads 0 for strings. Use DM's `refcount()` to check a string's references.
 
 ## Testing
 

@@ -1,8 +1,10 @@
 use crate::byond_string;
 use crate::{static_global::byond, value::ByondValue, Error};
-/// List stuff goes here, Keep in mind that all indexing method starts at zero instead of one like byondland
+
+/// List stuff goes here. Indexes start at 1 like in DM.
 impl ByondValue {
-    /// Gets an array of all the list values, this means values for assoc lists and just items in the list for regular lists
+    /// Gets all the items of the list. For an assoc list these are the keys: use [`ByondValue::get_list`] to get
+    /// the associated values too
     pub fn get_list_values(&self) -> Result<Vec<ByondValue>, Error> {
         use std::cell::RefCell;
         if !self.is_list() {
@@ -87,7 +89,7 @@ impl ByondValue {
         })
     }
 
-    /// Writes an array to the list
+    /// Replaces everything in the list with the given values
     pub fn write_list(&self, list: &[ByondValue]) -> Result<(), Error> {
         unsafe {
             map_byond_error!(byond().Byond_WriteList(
@@ -142,8 +144,7 @@ impl ByondValue {
         Ok(())
     }
 
-    /// Pushes a value into a list
-    /// Not ideal, there is no bindings for this yet
+    /// Adds a value to the end of a list, by calling its `Add` proc. Byondapi has no call for this.
     pub fn push_list(&mut self, value: ByondValue) -> Result<(), Error> {
         if !self.is_list() {
             return Err(Error::NotAList(format!("{:?}", self)));
@@ -152,23 +153,18 @@ impl ByondValue {
         Ok(())
     }
 
-    /// Pops a value from a list
+    /// Removes the last value from a list and returns it, or None if the list is empty
     pub fn pop_list(&mut self) -> Result<Option<ByondValue>, Error> {
         if !self.is_list() {
             return Err(Error::NotAList(format!("{:?}", self)));
         }
-        let len = self.builtin_length()?.get_number()? as usize;
-        if len == 0 {
+        let len = self.builtin_length()?.get_number()?;
+        if len < 1.0 {
             return Ok(None);
         }
-        let value = self.read_list_index(len as f32)?;
-        unsafe {
-            byond().Byond_ListRemove(
-                &self.0,
-                [ByondValue::new_num(len as f32)].as_ptr().cast(),
-                1,
-            )
-        };
+        let value = self.read_list_index(len)?;
+        // Shrinking len drops the last item. ListRemove removes by value, which could hit an earlier copy.
+        self.write_var("len", &ByondValue::new_num(len - 1.0))?;
         Ok(Some(value))
     }
 

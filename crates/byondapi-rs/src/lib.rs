@@ -43,6 +43,16 @@ pub unsafe fn parse_args(
     unsafe { std::slice::from_raw_parts_mut(argv, argc as usize) }
 }
 
+/// The running BYOND's (version, build), e.g. (516, 1689)
+pub fn byond_version() -> (u32, u32) {
+    static_global::byond().get_version()
+}
+
+/// The BYOND version the running .dmb was compiled with
+pub fn dmb_version() -> u32 {
+    static_global::byond().get_dmb_version()
+}
+
 /// Re-export of byondapi_sys for all low level things you may run into.
 pub mod sys {
     pub use byondapi_sys::*;
@@ -52,6 +62,7 @@ inventory::collect!(InitFunc);
 
 ///This function will be ran to set up things before the lib is loaded
 ///The lib is only loaded when any byondapi functions are called from byond
+///Init functions run before the BYOND functions are looked up, so they must not call any byondapi function
 ///To submit a function (func) to be ran by byondapi on it's libload, do:
 ///```
 ///byondapi::byondapi_macros::inventory::submit! {InitFunc(func)}
@@ -61,6 +72,8 @@ pub struct InitFunc(pub fn() -> ());
 
 ///This macro caches string ids and returns it instead of doing a stringid lookup everytime
 ///The macro will panic if the string doesn't already exist on byond init lib
+///Only use it for strings that never go away, like proc and var names compiled into the .dmb:
+///the id holds no reference, so a string that gets freed could later be reused for different text
 ///Example usage:
 ///```
 ///byondapi::call_global_id(byond_string!("get_name"),&[]).unwrap()

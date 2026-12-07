@@ -27,7 +27,7 @@ pub enum Error {
     NotANum(String),
     /// Thrown by us when we know this type is not a pointer, and we're expecting one
     NotAPtr(String),
-    /// Thrown by [`crate::byond_string::str_id_of_cstr`] when the string doesn't exist in
+    /// Thrown by [`crate::byond_string::str_id_of`] when the string doesn't exist in
     /// byondland
     NonExistentString(CString),
     /// Thrown when we know byondland failed to create a string

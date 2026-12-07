@@ -47,26 +47,21 @@ mod version {
         (version, build)
     }
 
-    pub unsafe fn get_dmb_version(library: &libloading::Library) -> (u32, u32) {
-        let Byond_GetDMBVersion: unsafe extern "C-unwind" fn(version: *mut u4c, build: *mut u4c) =
-            library
-                .get(b"Byond_GetDMBVersion\0")
-                .map(|sym| *sym)
-                .expect("Failed to find Byond_GetDMBVersion");
+    /// The byondapi.h signature is `u4c Byond_GetDMBVersion()`: no arguments, the version is the return value.
+    pub unsafe fn get_dmb_version(library: &libloading::Library) -> u32 {
+        let Byond_GetDMBVersion: unsafe extern "C-unwind" fn() -> u4c = library
+            .get(b"Byond_GetDMBVersion\0")
+            .map(|sym| *sym)
+            .expect("Failed to find Byond_GetDMBVersion");
 
-        let mut version = 0;
-        let mut build = 0;
-
-        Byond_GetDMBVersion(&mut version, &mut build);
-
-        (version, build)
+        Byond_GetDMBVersion()
     }
 }
 
 pub struct ByondApi {
     internal: byond_rawbind::ByondApi,
     version: (u32, u32),
-    dmb_version: (u32, u32),
+    dmb_version: u32,
 }
 
 unsafe impl Sync for ByondApi {}
@@ -90,11 +85,13 @@ impl ByondApi {
         })
     }
 
+    /// The running BYOND's (version, build), e.g. (516, 1689)
     pub fn get_version(&self) -> (u32, u32) {
         self.version
     }
 
-    pub fn get_dmb_version(&self) -> (u32, u32) {
+    /// The BYOND version the running .dmb was compiled with, as `Byond_GetDMBVersion` gives it
+    pub fn get_dmb_version(&self) -> u32 {
         self.dmb_version
     }
 }
